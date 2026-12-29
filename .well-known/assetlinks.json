@@ -1,0 +1,9 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "io.github.sanskaari420music.twa",
+        "sha256_cert_fingerprints": ["16:8A:78:7D:AC:81:70:1C:A5:CE:10:91:D1:89:97:C2:79:34:89:1E:7F:C8:71:AF:31:73:D7:56:61:22:07:3C"]
+      }
+    }]
+    
