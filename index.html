@@ -16,7 +16,7 @@ main{max-width:480px;margin:auto;padding:12px;display:grid;gap:10px}
 button,.file{font:inherit;color:var(--ink);background:var(--panel);border:0;border-radius:6px;padding:10px 12px}
 button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 button:focus-visible{outline:3px solid var(--blue)}
-canvas{width:100%;height:120px;background:var(--panel);color:var(--blue);border-radius:8px;touch-action:none}
+canvas{width:100%;height:170px;background:var(--panel);color:var(--blue);border-radius:8px;touch-action:none}
 #pads{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;touch-action:none;user-select:none}
 #pads button{aspect-ratio:1;background:var(--pad);font-size:22px;font-weight:700;border-bottom:4px solid #0004}
 #pads button.sel{box-shadow:inset 0 0 0 3px var(--blue)}
@@ -37,6 +37,9 @@ select{font:inherit;padding:9px;border:0;border-radius:6px;background:var(--pane
 </div>
 <p id="msg" aria-live="polite">Load a song or record something to start.</p>
 <canvas id="wave" aria-label="Waveform. Tap to add a chop, drag a line to move it."></canvas>
+<div class="row"><button id="pv1">Play</button><button id="wo">Zoom −</button><button id="wi">Zoom +</button><button id="wa">Fit</button></div>
+<input id="scroll" type="range" min="0" max="1000" value="0" aria-label="Scroll waveform" style="width:100%">
+<div class="row"><button id="crop" aria-pressed="false">Crop</button><button id="docrop" hidden>Keep selection</button><button id="uncrop" hidden>Undo crop</button></div>
 <div class="row"><button data-n="8">8 chops</button><button data-n="16">16 chops</button><button id="hits">Chop on hits</button><button id="clear">Clear</button></div>
 <div class="row"><button id="gate" aria-pressed="false">Hold to play</button><button id="choke" aria-pressed="true">Choke</button><button id="keys" aria-pressed="false">Keys mode</button><button id="learn" aria-pressed="false">MIDI learn</button></div>
 <div id="pads"></div>
@@ -82,19 +85,56 @@ function play(i,semi,key,vel=1){
  s.buffer=c.r?back:buf;s.playbackRate.value=2**((c.p+semi)/12);g.gain.value=vel;s.connect(g).connect(ac.destination);
  s.start(0,c.r?buf.duration-z:a,z-a);const v={s,g,i};voices.set(key,v);pads[i].classList.add('on');
  s.onended=()=>{if(voices.get(key)===v){voices.delete(key);pads[i].classList.remove('on')}}}
-function draw(){const cv=$('wave'),w=cv.width=cv.clientWidth*2,h=cv.height=240,x=cv.getContext('2d');if(!buf)return;
- const d=buf.getChannelData(0),step=Math.max(1,d.length/w|0),col=getComputedStyle(cv).color;x.fillStyle=col;
- for(let p=0;p<w;p++){let m=0;for(let j=p*step;j<(p+1)*step&&j<d.length;j+=4)m=Math.max(m,Math.abs(d[j]));x.fillRect(p,h/2-m*h/2,1,m*h+1)}
- x.globalAlpha=.2;x.fillRect(marks[sel]/buf.duration*w,0,((marks[sel+1]??buf.duration)-marks[sel])/buf.duration*w,h);x.globalAlpha=1;
- x.fillStyle=getComputedStyle(document.body).color;x.font='24px sans-serif';marks.forEach((t,i)=>{const p=t/buf.duration*w;x.fillRect(p,0,3,h);x.fillText(i+1,p+6,26)})}
+let v0=0,v1=1,cur=0,sel0=0,sel1=1,seen=null,pre=null,preAt=0,preT=0;const undo=[];
+const tx=(t,w)=>(t-v0)/(v1-v0)*w;
+function view(a,span){const D=buf.duration;span=Math.min(D,Math.max(Math.min(.05,D),span));v0=Math.max(0,Math.min(a,D-span));v1=v0+span;$('scroll').value=D>span?v0/(D-span)*1000:0;draw()}
+function draw(){const cv=$('wave'),w=cv.width=cv.clientWidth*2,h=cv.height=340,x=cv.getContext('2d');if(!buf)return;
+ if(seen!==buf){stopPre();seen=buf;v0=0;v1=buf.duration;cur=0;sel0=0;sel1=v1;$('scroll').value=0}
+ const d=buf.getChannelData(0),sr=buf.sampleRate,col=getComputedStyle(cv).color,ink=getComputedStyle(document.body).color,top=70,mid=top+(h-top)/2,per=(v1-v0)*sr/w;
+ x.fillStyle='#8883';x.fillRect(0,0,w,top);x.fillStyle=col;
+ for(let p=0;p<w;p++){const a=Math.floor(v0*sr+p*per),z=Math.max(a+1,a+per),st=Math.max(1,per/200|0);let m=0;for(let j=a;j<z&&j<d.length;j+=st)m=Math.max(m,Math.abs(d[j]));x.fillRect(p,mid-m*(h-top)/2,1,m*(h-top)+1)}
+ x.globalAlpha=.2;x.fillRect(tx(marks[sel],w),top,tx(marks[sel+1]??buf.duration,w)-tx(marks[sel],w),h);x.globalAlpha=1;
+ x.fillStyle=ink;x.font='24px sans-serif';marks.forEach((t,i)=>{const p=tx(t,w);x.fillRect(p,top,3,h);x.fillText(i+1,p+6,top+24)});
+ if(isOn('crop')){const a=tx(sel0,w),b=tx(sel1,w);x.fillStyle='#0008';x.fillRect(0,top,Math.max(0,a),h);x.fillRect(b,top,Math.max(0,w-b),h);x.fillStyle='#ffd23f';[a,b].forEach(p=>{x.fillRect(p-3,top,6,h);x.fillRect(p-16,h-50,32,50)})}
+ const c=tx(cur,w);x.fillStyle='#ff3d6e';x.fillRect(c-2,0,4,h);x.beginPath();x.moveTo(c-22,0);x.lineTo(c+22,0);x.lineTo(c,40);x.fill();
+ if(pre){x.fillStyle='#17c964';x.fillRect(tx(preNow(),w),top,3,h)}}
+const preNow=()=>preAt+ac.currentTime-preT;
+function stopPre(){if(!pre)return;const n=pre;pre=null;n.stop();$('pv1').textContent='Play'}
+function startPre(){audio();pre=ac.createBufferSource();pre.buffer=buf;pre.connect(ac.destination);preAt=cur;preT=ac.currentTime;pre.start(0,cur);$('pv1').textContent='Stop';
+ const n=pre,tick=()=>{if(pre!==n)return;const t=preNow();if(t>=buf.duration){stopPre();draw();return}if(t>v1)view(t,v1-v0);else draw();requestAnimationFrame(tick)};tick()}
+$('pv1').onclick=()=>{if(!buf)return;if(pre){stopPre();draw()}else startPre()};
+const zoom=f=>{if(!buf)return;const span=(v1-v0)*f,c=cur>=v0&&cur<=v1?cur:(v0+v1)/2;view(c-span*(c-v0)/(v1-v0),span)};
+$('wi').onclick=()=>zoom(.5);$('wo').onclick=()=>zoom(2);$('wa').onclick=()=>buf&&view(0,buf.duration);
+$('scroll').oninput=e=>buf&&view(e.target.value/1000*(buf.duration-(v1-v0)),v1-v0);
 function setMarks(m){marks=m.slice(0,16);fx=[];seq=[];[...voices.keys()].forEach(stop);pick(0)}
-let drag=null;
-const at=e=>{const r=$('wave').getBoundingClientRect();return Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))*buf.duration};
-$('wave').onpointerdown=e=>{if(!buf)return;$('wave').setPointerCapture(e.pointerId);const t=at(e),tol=buf.duration*.03;
- drag=marks.findIndex((m,i)=>i&&Math.abs(m-t)<tol);
- if(drag<0){drag=null;if(marks.length<16){marks.push(t);marks.sort((a,b)=>a-b);fx.splice(marks.indexOf(t),0,undefined);shift(marks.indexOf(t));pick(marks.indexOf(t))}}};
-$('wave').onpointermove=e=>{if(drag===null)return;marks[drag]=Math.min((marks[drag+1]??buf.duration)-.02,Math.max(marks[drag-1]+.02,at(e)));draw()};
-$('wave').onpointerup=$('wave').onpointercancel=()=>drag=null;
+const wp=new Map();let g=null;
+const px=e=>{const r=$('wave').getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top,w:r.width}};
+const time=q=>Math.max(0,Math.min(buf.duration,v0+q.x/q.w*(v1-v0)));
+const near=(t,q)=>Math.abs(tx(t,q.w)-q.x)<16;
+function setCur(q){cur=time(q);if(pre){stopPre();startPre()}else draw()}
+$('wave').onpointerdown=e=>{if(!buf)return;$('wave').setPointerCapture(e.pointerId);const q=px(e);wp.set(e.pointerId,q);
+ if(wp.size===2){const[a,b]=[...wp.values()];g={k:'pinch',dist:Math.abs(a.x-b.x)||1,span:v1-v0,t:time({x:(a.x+b.x)/2,w:a.w})};return}
+ if(q.y<38||near(cur,q)&&q.y<60){g={k:'cur'};setCur(q);return}
+ if(isOn('crop')){const k=Math.abs(tx(sel0,q.w)-q.x)<Math.abs(tx(sel1,q.w)-q.x)?'a':'b';if(near(k==='a'?sel0:sel1,q)){g={k};return}}
+ else{const i=marks.findIndex((m,i)=>i&&near(m,q));if(i>0){g={k:'mark',i};pick(i);return}}
+ g={k:'tap',x:q.x}};
+$('wave').onpointermove=e=>{if(!g||!wp.has(e.pointerId))return;const old=wp.get(e.pointerId),q=px(e);wp.set(e.pointerId,q);
+ if(g.k==='pinch'){if(wp.size<2)return;const[a,b]=[...wp.values()],span=g.span*g.dist/(Math.abs(a.x-b.x)||1);view(g.t-(a.x+b.x)/2/a.w*span,span);return}
+ if(g.k==='cur')return setCur(q);
+ if(g.k==='tap'&&Math.abs(q.x-g.x)>8)g.k='pan';
+ if(g.k==='pan')return view(v0-(q.x-old.x)/q.w*(v1-v0),v1-v0);
+ if(g.k==='mark')marks[g.i]=Math.min((marks[g.i+1]??buf.duration)-.005,Math.max(marks[g.i-1]+.005,time(q)));
+ if(g.k==='a')sel0=Math.min(sel1-.02,time(q));if(g.k==='b')sel1=Math.max(sel0+.02,time(q));draw()};
+$('wave').onpointerup=$('wave').onpointercancel=e=>{const q=wp.get(e.pointerId);wp.delete(e.pointerId);
+ if(g?.k==='tap'&&e.type==='pointerup'&&!isOn('crop')&&marks.length<16){const t=time(q);if(t>0){marks.push(t);marks.sort((a,b)=>a-b);const i=marks.indexOf(t);fx.splice(i,0,undefined);shift(i);pick(i)}}
+ if(!wp.size)g=null};
+function part(b,a,z){const i=Math.floor(a*b.sampleRate),n=Math.max(1,Math.min(b.length,Math.floor(z*b.sampleRate))-i),o=ac.createBuffer(b.numberOfChannels,n,b.sampleRate);for(let c=0;c<b.numberOfChannels;c++)o.copyToChannel(b.getChannelData(c).slice(i,i+n),c);return o}
+function cropMode(on){$('crop').setAttribute('aria-pressed',on);$('docrop').hidden=!on;if(on&&buf){sel0=v0+(v1-v0)*.1;sel1=v1-(v1-v0)*.1;say('Drag the yellow handles, then tap Keep selection.')}draw()}
+$('crop').onclick=()=>buf&&cropMode(!isOn('crop'));
+function use(b,o){halt();[...voices.keys()].forEach(stop);stopPre();buf=b;orig=o;back=ac.createBuffer(b.numberOfChannels,b.length,b.sampleRate);for(let c=0;c<b.numberOfChannels;c++)back.copyToChannel(b.getChannelData(c).slice().reverse(),c)}
+$('docrop').onclick=()=>{undo.push({buf,orig,marks:[...marks],fx:[...fx],seq:[...seq]});if(undo.length>3)undo.shift();const k=orig.duration/buf.duration;
+ use(part(buf,sel0,sel1),part(orig,sel0*k,sel1*k));$('uncrop').hidden=false;cropMode(false);setMarks([0]);say('Cropped. Now place your chops.')};
+$('uncrop').onclick=()=>{const u=undo.pop();if(!u)return;use(u.buf,u.orig);marks=u.marks;fx=u.fx;seq=u.seq;$('uncrop').hidden=!undo.length;pick(0);say('Crop undone.')};
 document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>buf&&setMarks([...Array(+b.dataset.n)].map((_,i)=>i*buf.duration/b.dataset.n)));
 $('clear').onclick=()=>buf&&setMarks([0]);
 $('hits').onclick=()=>{if(!buf)return;const d=buf.getChannelData(0),n=1024,c=[];let prev=0;
@@ -104,7 +144,7 @@ $('hits').onclick=()=>{if(!buf)return;const d=buf.getChannelData(0),n=1024,c=[];
 async function load(blob){try{say('Loading…');buf=await audio().decodeAudioData(await blob.arrayBuffer());
  back=ac.createBuffer(buf.numberOfChannels,buf.length,buf.sampleRate);
  for(let c=0;c<buf.numberOfChannels;c++)back.copyToChannel(buf.getChannelData(c).slice().reverse(),c);
- orig=buf;setMarks([...Array(8)].map((_,i)=>i*buf.duration/8));detect();say('Ready. Tap the pads.')}catch(e){say('That file could not be read. Try an MP3 or WAV.')}}
+ orig=buf;undo.length=0;$('uncrop').hidden=true;cropMode(false);setMarks([...Array(8)].map((_,i)=>i*buf.duration/8));detect();say('Ready. Tap the pads.')}catch(e){say('That file could not be read. Try an MP3 or WAV.')}}
 $('file').onchange=e=>e.target.files[0]&&load(e.target.files[0]);
 $('rec').onclick=async()=>{if(recorder){recorder.stop();return}
  try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}),parts=[];
